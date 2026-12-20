@@ -8,7 +8,6 @@
 1 OGN-202"></textarea>
 <p class="muted small">Use card names, card numbers or a deck code, one per line.</p>
 <button class="btn primary">Add to list</button>
-<p class="muted small">Save a deck on the <a href="{{ url_for('decks_page') }}">Decks page</a> to add what it's missing.</p>
 <div class="status" id="status" aria-live="polite"></div>
 {% endblock %}
 
@@ -39,7 +38,7 @@ function setItems(list) { items = saveToBuy(list); render(); }
 function render() {
   $("#head").hidden = !items.length;
   if (!items.length) {
-    $("#list").innerHTML = empty(`Nothing to buy. Save a deck on the <a href="{{ url_for('decks_page') }}">Decks page</a> to see what it's missing.`);
+    $("#list").innerHTML = empty(`Nothing to buy. Add cards here, or open a deck on the <a href="{{ url_for('decks_page') }}">Decks page</a> and add what it's missing.`);
     return;
   }
   const decks = [...new Set(items.flatMap((i) => i.decks ?? []))];
@@ -56,7 +55,7 @@ function render() {
             <button type="button" class="btn" data-step="-1" aria-label="One less ${esc(i.name)}">−</button>
             <span>${i.quantity}</span>
             <button type="button" class="btn" data-step="1" aria-label="One more ${esc(i.name)}">+</button></div>
-          <button type="button" class="btn compact" data-got aria-label="Got ${i.quantity} ${esc(i.name)}">Got it</button></div>`});
+          <button type="button" class="btn compact" data-got aria-label="Mark ${i.quantity} ${esc(i.name)} bought">Mark bought</button></div>`});
   }
   $("#list").innerHTML = h;
 }

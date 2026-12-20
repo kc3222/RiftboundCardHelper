@@ -45,15 +45,14 @@ const missingOf = (d) => rowsOf(d)?.filter((r) => r.missing).map((r) => ({...r, 
 const state = (missing, take) =>
   missing ? `<strong>${missing} missing</strong>` : `<span class="muted">${take ? `Take ${take}` : "Ready"}</span>`;
 
+/* Where this deck's copies are now; the end column says what to do about it. */
 function whereText(c) {
   if (c.here === c.need) return "In this deck";
   const parts = [];
   if (c.here) parts.push(`${c.here} in this deck`);
-  if (c.loose) parts.push(`take ${c.loose} from loose cards`);
-  for (const t of c.take) parts.push(`take ${t.count} from ${deckLink(t.id, esc(t.name))}`);
-  if (c.missing) parts.push(`${c.missing} missing`);
-  const s = parts.join(" · ");
-  return s && `<span class="deck-where">${s[0].toUpperCase() + s.slice(1)}</span>`;
+  if (c.loose) parts.push(`${c.loose} loose`);
+  for (const t of c.take) parts.push(`${t.count} in ${deckLink(t.id, esc(t.name))}`);
+  return parts.length ? `<span class="where">${parts.join(" · ")}</span>` : "None owned";
 }
 
 async function refresh() {
@@ -99,17 +98,17 @@ function detail(d) {
   const rows = rowsOf(d), n = rows && counts(rows);
   const title = renaming
     ? `<form class="rename" id="rename-form"><input type="text" id="rename" value="${esc(d.name)}" aria-label="Deck name" required>
-        <button class="btn primary">Save</button><button type="button" class="btn" data-do="cancel">Cancel</button></form>`
+        <button type="button" class="btn" data-do="cancel">Cancel</button><button class="btn primary">Save</button></form>`
     : `<h2 id="title" tabindex="-1">${esc(d.name)}</h2>`;
   let h = `<div class="head">${locError ? notice(esc(locError)) : ""}
-    <a class="back" href="#">← All decks</a>
+    <div class="head-row"><a class="back" href="#">← All decks</a>
+      ${renaming ? "" : `<div class="actions"><button type="button" class="btn compact" data-do="rename">Rename</button>
+        <button type="button" class="btn compact" data-do="delete">Delete</button></div>`}</div>
     <div class="head-row">
       <div>${title}<p class="muted">${ago(d.lastPlayed)}${n ? ` · You own ${n.got} of ${n.need}` : ""}</p></div>
-      <div class="actions"><button type="button" class="btn primary" data-do="played">Mark as played</button>
+      <div class="actions"><button type="button" class="btn" data-do="copy">Copy list</button>
         ${n?.missing ? `<button type="button" class="btn" data-do="buy">Add missing to To buy</button>` : ""}
-        <button type="button" class="btn" data-do="copy">Copy list</button>
-        <button type="button" class="btn" data-do="rename">Rename</button>
-        <button type="button" class="btn" data-do="delete">Delete</button></div>
+        <button type="button" class="btn primary" data-do="played">Mark as played</button></div>
     </div>`;
   if (n) h += `<div class="progress"><div style="width:${100 * n.got / n.need}%"></div></div>
     <div class="tabs" role="group" aria-label="Cards to show">${VIEWS.map(([id, label, test]) =>

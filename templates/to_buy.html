@@ -48,14 +48,17 @@ function render() {
   for (const [type, label] of GROUPS) {
     const group = items.filter((i) => (GROUPS.some(([t]) => t === i.type) ? i.type : "None") === type);
     if (group.length) h += groupRow(label, total(group));
-    for (const i of group)
-      h += cardRow({image: i.image, key: i.key, text: esc(i.name),
+    for (const i of group) {
+      const fixes = (i.suggestions ?? []).map((s) =>
+        `<button type="button" class="btn compact" data-fix="${esc(s)}">Change to ${esc(s)}</button>`).join("");
+      h += cardRow({image: i.image, key: i.key, text: esc(i.name) + (fixes ? `<div class="fixes">${fixes}</div>` : ""),
         under: i.decks?.length ? `For ${esc(i.decks.join(", "))}` : "Added by you",
         end: `<div class="buy-end"><div class="qty">
             <button type="button" class="btn" data-step="-1" aria-label="One less ${esc(i.name)}">−</button>
             <span>${i.quantity}</span>
             <button type="button" class="btn" data-step="1" aria-label="One more ${esc(i.name)}">+</button></div>
           <button type="button" class="btn compact" data-got aria-label="Mark ${i.quantity} ${esc(i.name)} bought">Mark bought</button></div>`});
+    }
   }
   $("#list").innerHTML = h;
 }
@@ -84,7 +87,8 @@ $("#form").addEventListener("submit", async (e) => {
       const byKey = new Map(items.map((i) => [i.key, i]));
       for (const c of cards) {
         const old = byKey.get(c.key);
-        byKey.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0), decks: old?.decks ?? []});
+        byKey.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0), decks: old?.decks ?? [],
+                         ...(c.suggestions && {suggestions: c.suggestions})});
       }
       setItems([...byKey.values()]);
       say(`Added ${plural(n, "card")} to the list.`, before);
@@ -112,11 +116,26 @@ $("#cart").addEventListener("click", () => {
   location.href = "{{ url_for('cart_page') }}";
 });
 
-$("#list").addEventListener("click", (e) => {
+$("#list").addEventListener("click", async (e) => {
   const button = e.target.closest("button");
   if (!button) return;
   const row = button.closest(".card"), key = row.dataset.key, item = items.find((i) => i.key === key), before = snapshot();
   $("#status").innerHTML = "";   // an older Undo would also revert this change
+  if (button.dataset.fix) {
+    // Swap a card that wasn't recognized for the one it was meant to be, keeping amount and decks.
+    try {
+      const {cards} = await post("/api/read-cards", {text: `${item.quantity} ${button.dataset.fix}`});
+      const fixed = new Map(items.filter((i) => i.key !== key).map((i) => [i.key, i]));
+      for (const c of cards) {
+        const old = fixed.get(c.key);
+        fixed.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0),
+                          decks: [...new Set([...(old?.decks ?? []), ...(item.decks ?? [])])]});
+      }
+      setItems([...fixed.values()]);
+      $(`#list [data-key="${CSS.escape(cards[0]?.key ?? "")}"] [data-got]`)?.focus({preventScroll: true});
+    } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+    return;
+  }
   if (button.hasAttribute("data-got")) {
     // Keep keyboard focus in the list: move it to the next row's button, or the one before.
     const rows = [...$("#list").querySelectorAll(".card")], at = rows.indexOf(row);

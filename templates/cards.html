@@ -150,9 +150,7 @@ render();
   const saved = owned = loadCards();
   render();
   refreshWhere();
-  if (!saved.length) return;
-  // Pick up new names and images in case the card data was refreshed since the last visit.
-  const {cards} = await post("/api/read-cards", {text: listText(saved)});
-  if (owned === saved && total(cards) === total(saved)) setOwned(cards);
+  const cards = await refreshCards();
+  if (owned === saved) setOwned(cards);
 })().catch(() => { /* keep showing the saved copy */ });
 {% endblock %}

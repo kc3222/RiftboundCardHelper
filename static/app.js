@@ -56,6 +56,18 @@ async function importOldCards() {
   localStorage.removeItem("deckCheck.have");
 }
 
+/* Read the saved cards again, so names saved before the app knew them ("Ahri, Alluring - Alt Art")
+   join their card, and new names and images from refreshed card data show up. Returns the list. */
+async function refreshCards() {
+  await importOldCards();
+  const saved = localStorage.getItem("deckCheck.cards"), cards = loadCards();
+  if (!cards.length) return cards;
+  const {cards: fresh} = await post("/api/read-cards", {text: listText(cards)});
+  // Keep the saved copy if it can't be read the same way, or another tab changed it meanwhile.
+  if (total(fresh) !== total(cards) || localStorage.getItem("deckCheck.cards") !== saved) return loadCards();
+  return saveCards(fresh);
+}
+
 /* ---- Full card on hover ---- */
 document.addEventListener("mouseover", (e) => {
   const img = e.target.closest?.("img.thumb"), box = $("#preview");
@@ -84,16 +96,25 @@ function saveToBuy(items) {
   localStorage.setItem("inventory.toBuy", JSON.stringify(items));
   return items;
 }
-/* Add a deck's missing cards. Decks share copies, so the same card wanted by two decks
-   keeps the larger amount rather than the sum. */
-function addToBuy(items, added, deckName) {
+/* Set how many of each card a deck is missing (0 when it has them all now). Each card remembers
+   what every deck asked for in `wants`. Decks share copies, so the amount to buy is the largest
+   of those rather than their sum, plus any copies added by hand. Adding a deck again replaces
+   its old amounts, so cards you got since then aren't bought again. */
+const DECK_CHECK = "Deck check";
+function addToBuy(items, added, deckName = DECK_CHECK) {
   const byKey = new Map(items.map((i) => [i.key, i]));
+  const most = (wants) => Math.max(0, ...Object.values(wants));
   for (const c of added) {
-    if (!c.quantity) continue;
     const old = byKey.get(c.key);
-    const decks = [...new Set([...(old?.decks ?? []), ...(deckName ? [deckName] : [])])];
+    if (!c.quantity && !old?.wants?.[deckName]) continue;
+    // Lists saved before `wants` only know which decks asked (none: Deck check): keep their amount for those.
+    const wants = !old ? {} : old.wants ? {...old.wants}
+      : Object.fromEntries((old.decks?.length ? old.decks : [DECK_CHECK]).map((d) => [d, old.quantity]));
+    const byHand = old ? Math.max(0, old.quantity - most(wants)) : 0;
+    if (c.quantity) wants[deckName] = c.quantity; else delete wants[deckName];
+    const decks = Object.keys(wants).filter((d) => d !== DECK_CHECK);
     byKey.set(c.key, {key: c.key, name: c.name, type: c.type, image: c.image,
-                      quantity: Math.max(c.quantity, old?.quantity ?? 0), decks});
+                      quantity: most(wants) + byHand, decks, wants});
   }
   return [...byKey.values()];
 }

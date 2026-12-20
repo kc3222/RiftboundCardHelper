@@ -88,7 +88,8 @@ $("#result").addEventListener("click", (e) => {
   } else if (button.dataset.do === "copy") {
     copyText(button, missingText());
   } else if (button.dataset.do === "buy") {
-    const missing = data.cards.filter((c) => c.missing).map((c) => ({...c, quantity: c.missing}));
+    // Every card, so one this deck no longer misses stops counting toward To buy.
+    const missing = data.cards.map((c) => ({...c, quantity: c.missing}));
     saveToBuy(addToBuy(loadToBuy(), missing));
     $("#status").innerHTML = notice(`<span>Added ${plural(total(missing), "card")} to <a href="{{ url_for('to_buy_page') }}">To buy</a>.</span>`);
   }
@@ -110,5 +111,6 @@ addEventListener("storage", check);
 addEventListener("pageshow", (e) => { if (e.persisted) check(); });
 
 $("#deck").value = localStorage.getItem("deckCheck.deck") || "";
-importOldCards().catch(() => {}).then(check);
+check();
+refreshCards().then(check, () => {});
 {% endblock %}

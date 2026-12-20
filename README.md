@@ -6,7 +6,6 @@ A local web app for Riftbound cards.
 - **Decks** (`/decks`): your saved decks. Cards shared between decks sit in the one you played last, so each deck shows where to take its cards from and what's missing.
 - **To buy** (`/to-buy`): cards you still need, from a deck's missing cards or added by hand. Mark them bought to add them to My cards.
 - **Deck check** (`/`): paste a deck list or deck code, see what you own and what you're missing.
-- **Buy** (`/cart`): get the cheapest set of sellers for a card list. Uses sample prices for now.
 
 All pages share `templates/base.html`, `static/style.css` and `static/app.js`.
 

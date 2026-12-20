@@ -57,7 +57,7 @@ function render(hasCards) {
       <div><h2>${d.missing ? `${plural(d.missing, "card")} missing` : "You have every card"}</h2>
         <p class="muted">You own ${got} of ${d.need}</p></div>
       ${d.missing ? `<div class="actions"><button type="button" class="btn" data-do="copy">Copy missing</button>
-        <button type="button" class="btn primary" data-do="buy">Buy missing</button></div>` : ""}</div>
+        <button type="button" class="btn primary" data-do="buy">Add missing to To buy</button></div>` : ""}</div>
     <div class="progress"><div style="width:${100 * got / d.need}%"></div></div>
     <div class="tabs" role="group" aria-label="Cards to show">${VIEWS.map(([id, label, test]) =>
       `<button type="button" class="btn" data-view="${id}" aria-pressed="${view === id}">${label} ${d.cards.filter(test).length}</button>`).join("")}</div>
@@ -88,8 +88,9 @@ $("#result").addEventListener("click", (e) => {
   } else if (button.dataset.do === "copy") {
     copyText(button, missingText());
   } else if (button.dataset.do === "buy") {
-    sessionStorage.setItem("buyList", missingText());
-    location.href = "{{ url_for('cart_page') }}";
+    const missing = data.cards.filter((c) => c.missing).map((c) => ({...c, quantity: c.missing}));
+    saveToBuy(addToBuy(loadToBuy(), missing));
+    $("#status").innerHTML = notice(`<span>Added ${plural(total(missing), "card")} to <a href="{{ url_for('to_buy_page') }}">To buy</a>.</span>`);
   }
 });
 $("#form").addEventListener("submit", (e) => e.preventDefault());

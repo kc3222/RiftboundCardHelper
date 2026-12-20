@@ -17,7 +17,6 @@
     <div><h2 id="count"></h2><p class="muted" id="for"></p></div>
     <div class="actions">
       <button type="button" class="btn" id="copy">Copy list</button>
-      <button type="button" class="btn" id="cart">Find cheapest cart</button>
       <button type="button" class="btn" id="clear">Clear list</button>
       <button type="button" class="btn primary" id="all">Mark all bought</button>
     </div>
@@ -111,10 +110,6 @@ $("#clear").addEventListener("click", () => {
   say("Cleared the list. My cards didn't change.", before);
 });
 $("#copy").addEventListener("click", (e) => copyText(e.currentTarget, listText(items)));
-$("#cart").addEventListener("click", () => {
-  sessionStorage.setItem("buyList", listText(items));
-  location.href = "{{ url_for('cart_page') }}";
-});
 
 $("#list").addEventListener("click", async (e) => {
   const button = e.target.closest("button");

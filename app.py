@@ -1,8 +1,9 @@
-"""Local web app with three pages:
+"""Local web app with four pages:
 
-/cards  the cards you own
-/       paste a deck, see which of its cards you own and which are missing
-/cart   paste a card list, get the cheapest way to buy it including shipping
+/cards   the cards you own, and which deck each copy is in
+/decks   saved decks; cards are shared and sit in the deck played last
+/to-buy  cards your decks still need
+/        paste a deck, see which of its cards you own and which are missing
 
 Run:  .venv/bin/python app.py   then open http://127.0.0.1:5050
 """
@@ -15,15 +16,8 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 from cart_helper.catalog import CARD_DATA, Catalog
 from cart_helper.deck_check import check, read_cards
 from cart_helper.inventory import locate
-from cart_helper.optimizer import optimize
-from cart_helper.parser import parse_card_list
-from cart_helper.sources import sample
 
 app = Flask(__name__)
-
-# Where listing data comes from. Only the sample source exists for now.
-SOURCE = sample
-SOURCE_IS_SAMPLE = True
 
 CATALOG = Catalog.load()
 
@@ -54,28 +48,8 @@ def to_buy_page():
 
 
 @app.get("/cart")
-def cart_page():
-    return render_template("cart.html", sample=SOURCE_IS_SAMPLE)
-
-
-@app.post("/api/optimize")
-def api_optimize():
-    text = (request.get_json(silent=True) or {}).get("list", "")
-    cards, unreadable = parse_card_list(text)
-    if not cards:
-        return jsonify({"error": "No cards found in the list."}), 400
-
-    market = SOURCE.fetch(cards)
-    result = optimize(cards, market)
-    if "error" in result:
-        return jsonify(result), 422
-    for group in result["groups"]:
-        for item in group["items"]:
-            card = CATALOG.find_name(item["card"])
-            item["image"] = card.image if card else ""
-    result["unreadable_lines"] = unreadable
-    result["sample_data"] = SOURCE_IS_SAMPLE
-    return jsonify(result)
+def old_cart_page():
+    return redirect(url_for("to_buy_page"))
 
 
 @app.post("/api/read-cards")

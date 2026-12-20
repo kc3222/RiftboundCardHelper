@@ -87,7 +87,7 @@ $("#form").addEventListener("submit", async (e) => {
       for (const c of cards) {
         const old = byKey.get(c.key);
         byKey.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0), decks: old?.decks ?? [],
-                         ...(c.suggestions && {suggestions: c.suggestions})});
+                         ...(old?.wants && {wants: old.wants}), ...(c.suggestions && {suggestions: c.suggestions})});
       }
       setItems([...byKey.values()]);
       say(`Added ${plural(n, "card")} to the list.`, before);
@@ -124,7 +124,8 @@ $("#list").addEventListener("click", async (e) => {
       for (const c of cards) {
         const old = fixed.get(c.key);
         fixed.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0),
-                          decks: [...new Set([...(old?.decks ?? []), ...(item.decks ?? [])])]});
+                          decks: [...new Set([...(old?.decks ?? []), ...(item.decks ?? [])])],
+                          ...((old?.wants || item.wants) && {wants: {...item.wants, ...old?.wants}})});
       }
       setItems([...fixed.values()]);
       $(`#list [data-key="${CSS.escape(cards[0]?.key ?? "")}"] [data-got]`)?.focus({preventScroll: true});
@@ -155,4 +156,21 @@ addEventListener("pageshow", (e) => { if (e.persisted) { items = loadToBuy(); re
 
 items = loadToBuy();
 render();
+// Cards saved before the app could read their names ("Ahri, Alluring - Alt Art") join their card now.
+(async () => {
+  const saved = items, unknown = saved.filter((i) => i.type === "Unknown");
+  if (!unknown.length) return;
+  const answers = await Promise.all(unknown.map((i) => post("/api/read-cards", {text: `1 ${i.name}`})));
+  if (items !== saved) return;
+  const known = new Map(), byKey = new Map(saved.map((i) => [i.key, i]));
+  unknown.forEach((i, n) => { const c = answers[n].cards[0]; if (c && c.type !== "Unknown") known.set(i.key, c); });
+  for (const [oldKey, c] of known) {
+    const item = byKey.get(oldKey), into = byKey.get(c.key);
+    byKey.delete(oldKey);
+    byKey.set(c.key, {...asCard(c), quantity: item.quantity + (into?.quantity ?? 0),
+                      decks: [...new Set([...(into?.decks ?? []), ...(item.decks ?? [])])],
+                      ...((into?.wants || item.wants) && {wants: {...item.wants, ...into?.wants}})});
+  }
+  if (known.size) setItems([...byKey.values()]);
+})().catch(() => {});
 {% endblock %}

@@ -11,6 +11,13 @@ from pathlib import Path
 CARD_DATA = Path(__file__).with_name("data") / "cards.json"
 
 
+# A printing note at the end of a name, as stores and collection apps write it.
+_VARIANT_NOTE = re.compile(
+    r"[\s\-–—:|/,]*\b(alt(ernate|ernative)?(\s*-?\s*art)?|signature|sig(ned)?|foil|non-?foil|showcase"
+    r"|over-?numbered|promo|full\s*art|extended(\s*art)?|borderless|prerelease|metal|special|variant"
+    r"|normal|standard|common|uncommon|rare|epic)\.?\s*$", re.I)
+
+
 @dataclass(frozen=True)
 class Card:
     name: str
@@ -55,7 +62,15 @@ class Catalog:
         return self.by_code.get(base + variant) or self.by_code.get(base)
 
     def find_name(self, name: str) -> Card | None:
-        return self.by_name.get(name_key(name))
+        card = self.by_name.get(name_key(name))
+        if card is None:
+            # "Ahri, Alluring - Alternate Art", "Ahri, Alluring Signature Foil": the same card.
+            bare = name
+            while (shorter := _VARIANT_NOTE.sub("", bare)) != bare:
+                bare = shorter
+            if bare != name:
+                card = self.by_name.get(name_key(bare))
+        return card
 
     def suggest(self, name: str) -> list[str]:
         key = name_key(name)

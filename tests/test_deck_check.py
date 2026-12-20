@@ -136,6 +136,12 @@ class Check(unittest.TestCase):
     def test_printings_are_pooled(self):
         self.assertEqual(self.rows("1 OGN-202a\n1 OGN-202", "3 Jinx, Rebel"), {"Jinx, Rebel": (3, 2, 1)})
 
+    def test_variant_notes_name_the_same_card(self):
+        have = ("1 Ahri, Alluring - Alternate Art\n1 Ahri, Alluring Alt Art\n1 Ahri, Alluring Signature Foil\n"
+                "1 Ahri, Alluring (Showcase)\n1 Ahri, Alluring: Overnumbered")
+        self.assertEqual(self.rows(have, "3 OGN-066\n3 OGN-066a"), {"Ahri, Alluring": (6, 5, 1)})
+        self.assertEqual(read_cards(have, CATALOG)["cards"][0]["type"], "Unit")
+
     def test_main_and_sideboard_share_copies(self):
         deck = "MainDeck:\n2 Defy\nSideboard:\n1 Defy"
         self.assertEqual(self.rows("2 Defy", deck), {"Defy": (3, 2, 1)})

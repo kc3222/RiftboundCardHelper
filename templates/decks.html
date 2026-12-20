@@ -41,7 +41,8 @@ function counts(rows) {
   const need = sum(rows, (r) => r.need), missing = sum(rows, (r) => r.missing), here = sum(rows, (r) => r.here);
   return {need, missing, got: need - missing, take: need - missing - here};
 }
-const missingOf = (d) => rowsOf(d)?.filter((r) => r.missing).map((r) => ({...r, quantity: r.missing}));
+/* Every card with how many are missing, so cards no longer missing stop counting toward To buy. */
+const missingOf = (d) => rowsOf(d)?.map((r) => ({...r, quantity: r.missing}));
 const state = (missing, take) =>
   missing ? `<strong>${missing} missing</strong>` : `<span class="muted">${take ? `Take ${take}` : "Ready"}</span>`;
 
@@ -228,4 +229,5 @@ addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
 
 shownId = selectedId();
 refresh();
+refreshCards().then(refresh, () => {});
 {% endblock %}

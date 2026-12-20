@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% set title = "Deck check" %}
+{% set intro = "See which cards a deck needs that you don't own yet. Any printing counts, including alternate art." %}
+
+{% block entry %}
+<label class="label" for="deck">Deck</label>
+<textarea id="deck" spellcheck="false" placeholder="Legend:
+1 Vex, Gloomist
+
+MainDeck:
+3 Defy
+3 Discipline"></textarea>
+<p class="muted small">Paste a deck list or a deck code.</p>
+<label><input type="checkbox" id="sideboard" checked>Include sideboard</label>
+<label><input type="checkbox" id="runes" checked>Include runes</label>
+<button type="button" class="btn" id="clear" hidden>Clear deck</button>
+<div class="status" id="status" aria-live="polite"></div>
+{% endblock %}
+
+{% block script %}
+const VIEWS = [["missing", "Missing", (c) => c.missing], ["owned", "Owned", (c) => c.have], ["all", "All", () => true]];
+const missingText = () => data.cards.filter((c) => c.missing).map((c) => `${c.missing} ${c.name}`).join("\n");
+let data = null, view = "missing", latest = 0, timer;
+
+async function check() {
+  const request = ++latest, deck = $("#deck").value, owned = loadCards();
+  $("#clear").hidden = !deck;
+  if (!deck.trim()) {
+    $("#status").innerHTML = "";
+    $("#result").innerHTML = empty("Paste a deck to see what you're missing.");
+    return;
+  }
+  const skip = [["#sideboard", "Sideboard"], ["#runes", "Runes"]].filter(([id]) => !$(id).checked).map(([, s]) => s);
+  try {
+    const answer = await post("/api/deck-check", {have: listText(owned), deck, skip});
+    if (request !== latest) return;
+    data = answer;
+    render(owned.length > 0);
+  } catch (err) {
+    if (request !== latest) return;
+    $("#status").innerHTML = notice(esc(err.message));
+    $("#result").innerHTML = empty("The deck couldn't be checked.");
+  }
+}
+
+function render(hasCards) {
+  const d = data, notes = d.errors.map((e) => `<span>${esc(e.line.slice(0, 60))}<br>${esc(e.message)}</span>`);
+  for (const u of d.unknown)
+    notes.push(`<span>“${esc(u.text)}” isn't a card I know.${u.suggestions.length ? ` Did you mean ${u.suggestions.map(esc).join(" or ")}?` : ""}</span>`);
+  if (!hasCards)
+    notes.push(`<span>You haven't added any cards, so everything counts as missing. <a href="{{ url_for('cards_page') }}">Add your cards</a></span>`);
+  $("#status").innerHTML = notes.map(notice).join("");
+  if (!d.cards.length) { $("#result").innerHTML = empty("No cards found in this deck."); return; }
+
+  const got = d.need - d.missing;
+  let h = `<div class="head"><div class="head-row">
+      <div><h2>${d.missing ? `${plural(d.missing, "card")} missing` : "You have every card"}</h2>
+        <p class="muted">You own ${got} of ${d.need}</p></div>
+      ${d.missing ? `<div class="actions"><button type="button" class="btn" data-do="copy">Copy missing</button>
+        <button type="button" class="btn primary" data-do="buy">Buy missing</button></div>` : ""}</div>
+    <div class="progress"><div style="width:${100 * got / d.need}%"></div></div>
+    <div class="tabs" role="group" aria-label="Cards to show">${VIEWS.map(([id, label, test]) =>
+      `<button type="button" class="btn" data-view="${id}" aria-pressed="${view === id}">${label} ${d.cards.filter(test).length}</button>`).join("")}</div>
+  </div><div class="list">`;
+
+  const shown = d.cards.filter(VIEWS.find(([id]) => id === view)[2]);
+  let section = "";
+  for (const c of shown) {
+    if (c.section !== section) {
+      section = c.section;
+      h += groupRow(esc(section));
+    }
+    const side = c.section !== "Sideboard" && c.sections.Sideboard ? `, ${c.sections.Sideboard} for the sideboard` : "";
+    h += cardRow({image: c.image, text: esc(c.name), under: `Own ${c.have}, need ${c.need}${side}`,
+      end: c.missing ? `<strong>${c.missing} missing</strong>` : `<span class="muted">Complete</span>`});
+  }
+  if (!shown.length) h += empty(view === "owned" ? "You don't own any of this deck's cards yet." : "Nothing missing.");
+  $("#result").innerHTML = h + `</div>`;
+}
+
+$("#result").addEventListener("click", (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  if (button.dataset.view) {
+    view = button.dataset.view;
+    render(loadCards().length > 0);
+    $(`#result [data-view=${view}]`).focus({preventScroll: true});
+  } else if (button.dataset.do === "copy") {
+    copyText(button, missingText());
+  } else if (button.dataset.do === "buy") {
+    sessionStorage.setItem("buyList", missingText());
+    location.href = "{{ url_for('cart_page') }}";
+  }
+});
+$("#form").addEventListener("submit", (e) => e.preventDefault());
+$("#deck").addEventListener("input", (e) => {
+  localStorage.setItem("deckCheck.deck", e.target.value);
+  clearTimeout(timer);
+  timer = setTimeout(check, 300);
+});
+$("#clear").addEventListener("click", () => {
+  $("#deck").value = "";
+  localStorage.removeItem("deckCheck.deck");
+  check();
+  $("#deck").focus();
+});
+for (const id of ["#sideboard", "#runes"]) $(id).addEventListener("change", check);
+addEventListener("storage", check);
+addEventListener("pageshow", (e) => { if (e.persisted) check(); });
+
+$("#deck").value = localStorage.getItem("deckCheck.deck") || "";
+importOldCards().catch(() => {}).then(check);
+{% endblock %}

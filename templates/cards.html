@@ -27,9 +27,42 @@
 {% block script %}
 const GROUPS = [["Unknown", "Not recognized"], ["Legend", "Legends"], ["Unit", "Units"], ["Spell", "Spells"],
                 ["Gear", "Gear"], ["Battlefield", "Battlefields"], ["Rune", "Runes"], ["None", "Other"]];
-let owned = [];
+let owned = [], where = null, whereRequest = 0, whereTimer;
 
-function setOwned(cards) { owned = saveCards(cards); render(); }
+function setOwned(cards) { owned = saveCards(cards); render(); refreshWhere(); }
+
+/* Where each card's copies are: only worth showing once there are saved decks. */
+function refreshWhere() {
+  clearTimeout(whereTimer);
+  whereTimer = setTimeout(async () => {
+    const request = ++whereRequest;
+    if (!owned.length || !loadDecks().length) { if (where) { where = null; keepFocus(render); } return; }
+    let answer = null;
+    try { answer = (await getLocations(owned)).cards ?? null; } catch { /* leave the line out */ }
+    if (request !== whereRequest) return;
+    where = answer;
+    keepFocus(render);
+  }, 250);
+}
+const decksOf = (c) => where?.[c.key]?.decks ?? [];
+function whereLine(c) {
+  const w = where?.[c.key];
+  if (!w) return "";
+  const parts = w.decks.filter((d) => d.count > 0).map((d) =>
+    `${d.count} in <a href="{{ url_for('decks_page') }}#deck=${encodeURIComponent(d.id)}">${esc(d.name)}</a>`);
+  if (!parts.length) return `<span class="where">All loose</span>`;
+  if (w.loose > 0) parts.push(`${w.loose} loose`);
+  return `<span class="where">${parts.join(" · ")}</span>`;
+}
+
+function keepFocus(fn) {
+  // render() replaces the rows; put keyboard focus back on the same button.
+  const active = document.activeElement, row = active?.closest?.("#list .card");
+  fn();
+  if (!row || document.contains(active)) return;
+  const [attr] = ["data-step", "data-fix", "href"].filter((n) => active.hasAttribute(n));
+  if (attr) $(`#list [data-key="${CSS.escape(row.dataset.key)}"] [${attr}="${CSS.escape(active.getAttribute(attr))}"]`)?.focus({preventScroll: true});
+}
 
 function render() {
   $("#head").hidden = !owned.length;
@@ -37,7 +70,11 @@ function render() {
   $("#count").textContent = plural(total(owned), "card");
   $("#different").textContent = `${owned.length} different`;
   const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = owned.filter((c) => words.every((w) => c.name.toLowerCase().includes(w)));
+  // Deck names count too, so "hwei diana" finds the Hwei sitting in Diana.
+  const shown = owned.filter((c) => {
+    const text = [c.name, ...decksOf(c).filter((d) => d.count > 0).map((d) => d.name)].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
   let h = "";
   for (const [type, label] of GROUPS) {
     const cards = shown.filter((c) => c.type === type);
@@ -45,7 +82,7 @@ function render() {
     for (const c of cards) {
       const fixes = (c.suggestions ?? []).map((s) =>
         `<button type="button" class="btn compact" data-fix="${esc(s)}">Change to ${esc(s)}</button>`).join("");
-      h += cardRow({image: c.image, key: c.key, text: esc(c.name) + (fixes ? `<div class="fixes">${fixes}</div>` : ""),
+      h += cardRow({image: c.image, key: c.key, under: whereLine(c), text: esc(c.name) + (fixes ? `<div class="fixes">${fixes}</div>` : ""),
         end: `<div class="qty"><button type="button" class="btn" data-step="-1" aria-label="Remove one ${esc(c.name)}">−</button>
           <span>${c.quantity}</span><button type="button" class="btn" data-step="1" aria-label="Add one ${esc(c.name)}">+</button></div>`});
     }
@@ -103,8 +140,8 @@ $("#list").addEventListener("click", async (e) => {
 });
 
 // Another tab changed the collection, or the browser restored this page from history.
-addEventListener("storage", () => { owned = loadCards(); render(); });
-addEventListener("pageshow", (e) => { if (e.persisted) { owned = loadCards(); render(); } });
+addEventListener("storage", () => { owned = loadCards(); render(); refreshWhere(); });
+addEventListener("pageshow", (e) => { if (e.persisted) { owned = loadCards(); render(); refreshWhere(); } });
 
 owned = loadCards();
 render();
@@ -112,6 +149,7 @@ render();
   await importOldCards();
   const saved = owned = loadCards();
   render();
+  refreshWhere();
   if (!saved.length) return;
   // Pick up new names and images in case the card data was refreshed since the last visit.
   const {cards} = await post("/api/read-cards", {text: listText(saved)});

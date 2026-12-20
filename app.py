@@ -14,6 +14,7 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 
 from cart_helper.catalog import CARD_DATA, Catalog
 from cart_helper.deck_check import check, read_cards
+from cart_helper.inventory import locate
 from cart_helper.optimizer import optimize
 from cart_helper.parser import parse_card_list
 from cart_helper.sources import sample
@@ -40,6 +41,16 @@ def old_deck_page():
 @app.get("/cards")
 def cards_page():
     return render_template("cards.html")
+
+
+@app.get("/decks")
+def decks_page():
+    return render_template("decks.html")
+
+
+@app.get("/to-buy")
+def to_buy_page():
+    return render_template("to_buy.html")
 
 
 @app.get("/cart")
@@ -79,6 +90,11 @@ def api_deck_check():
     result = check(data.get("have", ""), data.get("deck", ""), CATALOG, set(data.get("skip", [])))
     return jsonify(result)
 
+
+@app.post("/api/inventory/locations")
+def api_inventory_locations():
+    data = request.get_json(silent=True) or {}
+    return jsonify(locate(data.get("owned") or [], data.get("decks") or []))
 
 if __name__ == "__main__":
     app.run(host="127.0.0.1", port=int(os.environ.get("PORT", 5050)), debug=True,

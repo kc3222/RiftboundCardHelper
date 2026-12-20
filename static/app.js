@@ -69,3 +69,43 @@ document.addEventListener("mouseover", (e) => {
   box.hidden = false;
 });
 document.addEventListener("scroll", () => { $("#preview").hidden = true; }, true);
+
+/* ---- Inventory: saved decks, the To buy list, and where each card is ----
+   My cards (above) is the inventory. Decks share its copies: a card sits in the deck
+   played most recently, so "Mark as played" moves shared copies into that deck.
+
+   Deck:      {id, name, text, cards: [{key, name, type, image, quantity}], lastPlayed: ISO|null, added: ISO}
+   To buy:    {key, name, type, image, quantity, decks: [deck name]}                                   */
+const loadDecks = () => JSON.parse(localStorage.getItem("inventory.decks") || "[]");
+const saveDecks = (decks) => { localStorage.setItem("inventory.decks", JSON.stringify(decks)); return decks; };
+const loadToBuy = () => JSON.parse(localStorage.getItem("inventory.toBuy") || "[]");
+function saveToBuy(items) {
+  items = items.filter((i) => i.quantity > 0).sort((a, b) => a.name.localeCompare(b.name));
+  localStorage.setItem("inventory.toBuy", JSON.stringify(items));
+  return items;
+}
+/* Add a deck's missing cards. Decks share copies, so the same card wanted by two decks
+   keeps the larger amount rather than the sum. */
+function addToBuy(items, added, deckName) {
+  const byKey = new Map(items.map((i) => [i.key, i]));
+  for (const c of added) {
+    if (!c.quantity) continue;
+    const old = byKey.get(c.key);
+    const decks = [...new Set([...(old?.decks ?? []), ...(deckName ? [deckName] : [])])];
+    byKey.set(c.key, {key: c.key, name: c.name, type: c.type, image: c.image,
+                      quantity: Math.max(c.quantity, old?.quantity ?? 0), decks});
+  }
+  return [...byKey.values()];
+}
+/* Where every owned copy is. See cart_helper/inventory.py for the answer's shape. */
+const getLocations = (owned = loadCards(), decks = loadDecks()) => post("/api/inventory/locations", {
+  owned: owned.map(({key, quantity}) => ({key, quantity})),
+  decks: decks.map(({id, name, lastPlayed, cards}) => ({id, name, last_played: lastPlayed,
+    cards: cards.map(({key, quantity}) => ({key, quantity}))})),
+});
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const ago = (iso) => {
+  if (!iso) return "Never played";
+  const days = Math.floor((Date.now() - new Date(iso)) / 864e5);
+  return days < 1 ? "Played today" : days === 1 ? "Played yesterday" : `Played ${days} days ago`;
+};

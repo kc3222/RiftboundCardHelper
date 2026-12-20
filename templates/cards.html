@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% set title = "My cards" %}
+{% set intro = "Every card you own. Deck check compares decks against this list." %}
+
+{% block entry %}
+<label class="label" for="add">Add cards</label>
+<textarea id="add" spellcheck="false" placeholder="3 Defy
+2 Jinx, Rebel
+1 OGN-202"></textarea>
+<p class="muted small">Use card names, card numbers or a deck code, one per line.</p>
+<button class="btn primary">Add cards</button>
+<div class="status" id="status" aria-live="polite"></div>
+{% endblock %}
+
+{% block result %}
+<div class="head" id="head" hidden>
+  <div class="head-row">
+    <div><h2 id="count"></h2><p class="muted" id="different"></p></div>
+    <div class="actions"><button type="button" class="btn" id="copy">Copy list</button>
+      <button type="button" class="btn" id="clear">Remove all</button></div>
+  </div>
+  <input type="search" id="search" placeholder="Search my cards" aria-label="Search my cards">
+</div>
+<div class="list" id="list"></div>
+{% endblock %}
+
+{% block script %}
+const GROUPS = [["Unknown", "Not recognized"], ["Legend", "Legends"], ["Unit", "Units"], ["Spell", "Spells"],
+                ["Gear", "Gear"], ["Battlefield", "Battlefields"], ["Rune", "Runes"], ["None", "Other"]];
+let owned = [], where = null, whereRequest = 0, whereTimer;
+
+function setOwned(cards) { owned = saveCards(cards); render(); refreshWhere(); }
+
+/* Where each card's copies are: only worth showing once there are saved decks. */
+function refreshWhere() {
+  clearTimeout(whereTimer);
+  whereTimer = setTimeout(async () => {
+    const request = ++whereRequest;
+    if (!owned.length || !loadDecks().length) { if (where) { where = null; keepFocus(render); } return; }
+    let answer = null;
+    try { answer = (await getLocations(owned)).cards ?? null; } catch { /* leave the line out */ }
+    if (request !== whereRequest) return;
+    where = answer;
+    keepFocus(render);
+  }, 250);
+}
+const decksOf = (c) => where?.[c.key]?.decks ?? [];
+function whereLine(c) {
+  const w = where?.[c.key];
+  if (!w) return "";
+  const parts = w.decks.filter((d) => d.count > 0).map((d) =>
+    `${d.count} in <a href="{{ url_for('decks_page') }}#deck=${encodeURIComponent(d.id)}">${esc(d.name)}</a>`);
+  if (!parts.length) return `<span class="where">All loose</span>`;
+  if (w.loose > 0) parts.push(`${w.loose} loose`);
+  return `<span class="where">${parts.join(" · ")}</span>`;
+}
+
+function keepFocus(fn) {
+  // render() replaces the rows; put keyboard focus back on the same button.
+  const active = document.activeElement, row = active?.closest?.("#list .card");
+  fn();
+  if (!row || document.contains(active)) return;
+  const [attr] = ["data-step", "data-fix", "href"].filter((n) => active.hasAttribute(n));
+  if (attr) $(`#list [data-key="${CSS.escape(row.dataset.key)}"] [${attr}="${CSS.escape(active.getAttribute(attr))}"]`)?.focus({preventScroll: true});
+}
+
+function render() {
+  $("#head").hidden = !owned.length;
+  if (!owned.length) { $("#list").innerHTML = empty("No cards yet. Add the ones you own to get started."); return; }
+  $("#count").textContent = plural(total(owned), "card");
+  $("#different").textContent = `${owned.length} different`;
+  const words = $("#search").value.toLowerCase().split(/\s+/).filter(Boolean);
+  // Deck names count too, so "hwei diana" finds the Hwei sitting in Diana.
+  const shown = owned.filter((c) => {
+    const text = [c.name, ...decksOf(c).filter((d) => d.count > 0).map((d) => d.name)].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+  let h = "";
+  for (const [type, label] of GROUPS) {
+    const cards = shown.filter((c) => c.type === type);
+    if (cards.length) h += groupRow(label, total(cards));
+    for (const c of cards) {
+      const fixes = (c.suggestions ?? []).map((s) =>
+        `<button type="button" class="btn compact" data-fix="${esc(s)}">Change to ${esc(s)}</button>`).join("");
+      h += cardRow({image: c.image, key: c.key, under: whereLine(c), text: esc(c.name) + (fixes ? `<div class="fixes">${fixes}</div>` : ""),
+        end: `<div class="qty"><button type="button" class="btn" data-step="-1" aria-label="Remove one ${esc(c.name)}">−</button>
+          <span>${c.quantity}</span><button type="button" class="btn" data-step="1" aria-label="Add one ${esc(c.name)}">+</button></div>`});
+    }
+  }
+  $("#list").innerHTML = h || empty("None of your cards match that search.");
+}
+
+function say(message, before) {
+  $("#status").innerHTML = notice(`<span>${esc(message)}</span><button type="button" class="btn compact">Undo</button>`);
+  $("#status button").onclick = () => { $("#status").innerHTML = ""; setOwned(before); };
+}
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#add").value;
+  if (!text.trim()) { $("#add").focus(); return; }
+  try {
+    const {cards, errors} = await post("/api/read-cards", {text});
+    const before = owned, n = total(cards);
+    $("#status").innerHTML = "";
+    if (n) { setOwned(mergeCards(owned, cards)); say(`Added ${plural(n, "card")}.`, before); }
+    else if (!errors.length) $("#status").innerHTML = notice("No cards found to add.");
+    for (const err of errors)
+      $("#status").insertAdjacentHTML("beforeend", notice(`<span>${esc(err.line.slice(0, 60))}<br>${esc(err.message)}</span>`));
+    $("#add").value = errors.map((err) => err.line).join("\n");   // leave only what still needs fixing
+  } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+});
+
+$("#search").addEventListener("input", render);
+$("#copy").addEventListener("click", (e) => copyText(e.currentTarget, listText(owned)));
+$("#clear").addEventListener("click", () => {
+  const before = owned;
+  $("#search").value = "";
+  setOwned([]);
+  say("Removed all cards.", before);
+});
+
+$("#list").addEventListener("click", async (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  const key = button.closest(".card").dataset.key, card = owned.find((c) => c.key === key), before = owned;
+  $("#status").innerHTML = "";   // an older Undo would also revert this change
+  if (button.dataset.fix) {
+    try {
+      const {cards} = await post("/api/read-cards", {text: `${card.quantity} ${button.dataset.fix}`});
+      setOwned(mergeCards(owned.filter((c) => c.key !== key), cards));
+    } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+    return;
+  }
+  const step = Number(button.dataset.step);
+  setOwned(owned.map((c) => c.key === key ? {...c, quantity: c.quantity + step} : c).filter((c) => c.quantity > 0));
+  if (card.quantity + step <= 0) say(`Removed ${card.name}.`, before);
+  // The list was redrawn, so put keyboard focus back on the same button.
+  $(`#list [data-key="${CSS.escape(key)}"] [data-step="${step}"]`)?.focus({preventScroll: true});
+});
+
+// Another tab changed the collection, or the browser restored this page from history.
+addEventListener("storage", () => { owned = loadCards(); render(); refreshWhere(); });
+addEventListener("pageshow", (e) => { if (e.persisted) { owned = loadCards(); render(); refreshWhere(); } });
+
+owned = loadCards();
+render();
+(async () => {
+  await importOldCards();
+  const saved = owned = loadCards();
+  render();
+  refreshWhere();
+  if (!saved.length) return;
+  // Pick up new names and images in case the card data was refreshed since the last visit.
+  const {cards} = await post("/api/read-cards", {text: listText(saved)});
+  if (owned === saved && total(cards) === total(saved)) setOwned(cards);
+})().catch(() => { /* keep showing the saved copy */ });
+{% endblock %}

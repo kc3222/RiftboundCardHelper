@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% set title = "To buy" %}
+{% set intro = "Cards your decks still need. Mark them bought and they go into My cards." %}
+
+{% block entry %}
+<label class="label" for="add">Add cards</label>
+<textarea id="add" spellcheck="false" placeholder="2 Hwei, Brooding
+1 OGN-202"></textarea>
+<p class="muted small">Use card names, card numbers or a deck code, one per line.</p>
+<button class="btn primary">Add to list</button>
+<div class="status" id="status" aria-live="polite"></div>
+{% endblock %}
+
+{% block result %}
+<div class="head" id="head" hidden>
+  <div class="head-row">
+    <div><h2 id="count"></h2><p class="muted" id="for"></p></div>
+    <div class="actions">
+      <button type="button" class="btn" id="copy">Copy list</button>
+      <button type="button" class="btn" id="clear">Clear list</button>
+      <button type="button" class="btn primary" id="all">Mark all bought</button>
+    </div>
+  </div>
+</div>
+<div class="list" id="list"></div>
+{% endblock %}
+
+{% block script %}
+const GROUPS = [["Unknown", "Not recognized"], ["Legend", "Legends"], ["Unit", "Units"], ["Spell", "Spells"],
+                ["Gear", "Gear"], ["Battlefield", "Battlefields"], ["Rune", "Runes"], ["None", "Other"]];
+const asCard = ({key, name, type, image, quantity}) => ({key, name, type, image, quantity});
+const names = (list) => list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list.join("");
+let items = [];
+
+function setItems(list) { items = saveToBuy(list); render(); }
+
+function render() {
+  $("#head").hidden = !items.length;
+  if (!items.length) {
+    $("#list").innerHTML = empty(`Nothing to buy. Add cards here, or open a deck on the <a href="{{ url_for('decks_page') }}">Decks page</a> and add what it's missing.`);
+    return;
+  }
+  const decks = [...new Set(items.flatMap((i) => i.decks ?? []))];
+  $("#count").textContent = `${plural(total(items), "card")} to buy`;
+  $("#for").textContent = decks.length ? `For ${names(decks)}` : `${items.length} different`;
+  let h = "";
+  for (const [type, label] of GROUPS) {
+    const group = items.filter((i) => (GROUPS.some(([t]) => t === i.type) ? i.type : "None") === type);
+    if (group.length) h += groupRow(label, total(group));
+    for (const i of group) {
+      const fixes = (i.suggestions ?? []).map((s) =>
+        `<button type="button" class="btn compact" data-fix="${esc(s)}">Change to ${esc(s)}</button>`).join("");
+      h += cardRow({image: i.image, key: i.key, text: esc(i.name) + (fixes ? `<div class="fixes">${fixes}</div>` : ""),
+        under: i.decks?.length ? `For ${esc(i.decks.join(", "))}` : "Added by you",
+        end: `<div class="buy-end"><div class="qty">
+            <button type="button" class="btn" data-step="-1" aria-label="One less ${esc(i.name)}">−</button>
+            <span>${i.quantity}</span>
+            <button type="button" class="btn" data-step="1" aria-label="One more ${esc(i.name)}">+</button></div>
+          <button type="button" class="btn compact" data-got aria-label="Mark ${i.quantity} ${esc(i.name)} bought">Mark bought</button></div>`});
+    }
+  }
+  $("#list").innerHTML = h;
+}
+
+/* Undo puts back both lists as they were. */
+function say(message, before) {
+  $("#status").innerHTML = notice(`<span>${esc(message)}</span><button type="button" class="btn compact">Undo</button>`);
+  $("#status button").onclick = () => {
+    $("#status").innerHTML = "";
+    saveCards(before.owned);
+    setItems(before.items);
+  };
+}
+const snapshot = () => ({items, owned: loadCards()});
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#add").value;
+  if (!text.trim()) { $("#add").focus(); return; }
+  try {
+    const {cards, errors} = await post("/api/read-cards", {text});
+    const before = snapshot(), n = total(cards);
+    $("#status").innerHTML = "";
+    if (n) {
+      // Typed by hand, so the amounts add up rather than keeping the larger one.
+      const byKey = new Map(items.map((i) => [i.key, i]));
+      for (const c of cards) {
+        const old = byKey.get(c.key);
+        byKey.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0), decks: old?.decks ?? [],
+                         ...(c.suggestions && {suggestions: c.suggestions})});
+      }
+      setItems([...byKey.values()]);
+      say(`Added ${plural(n, "card")} to the list.`, before);
+    } else if (!errors.length) $("#status").innerHTML = notice("No cards found to add.");
+    for (const err of errors)
+      $("#status").insertAdjacentHTML("beforeend", notice(`<span>${esc(err.line.slice(0, 60))}<br>${esc(err.message)}</span>`));
+    $("#add").value = errors.map((err) => err.line).join("\n");   // leave only what still needs fixing
+  } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+});
+
+$("#all").addEventListener("click", () => {
+  const before = snapshot(), n = total(items);
+  saveCards(mergeCards(before.owned, items.map(asCard)));
+  setItems([]);
+  say(`Added ${plural(n, "card")} to My cards.`, before);
+});
+$("#clear").addEventListener("click", () => {
+  const before = snapshot();
+  setItems([]);
+  say("Cleared the list. My cards didn't change.", before);
+});
+$("#copy").addEventListener("click", (e) => copyText(e.currentTarget, listText(items)));
+
+$("#list").addEventListener("click", async (e) => {
+  const button = e.target.closest("button");
+  if (!button) return;
+  const row = button.closest(".card"), key = row.dataset.key, item = items.find((i) => i.key === key), before = snapshot();
+  $("#status").innerHTML = "";   // an older Undo would also revert this change
+  if (button.dataset.fix) {
+    // Swap a card that wasn't recognized for the one it was meant to be, keeping amount and decks.
+    try {
+      const {cards} = await post("/api/read-cards", {text: `${item.quantity} ${button.dataset.fix}`});
+      const fixed = new Map(items.filter((i) => i.key !== key).map((i) => [i.key, i]));
+      for (const c of cards) {
+        const old = fixed.get(c.key);
+        fixed.set(c.key, {...asCard(c), quantity: c.quantity + (old?.quantity ?? 0),
+                          decks: [...new Set([...(old?.decks ?? []), ...(item.decks ?? [])])]});
+      }
+      setItems([...fixed.values()]);
+      $(`#list [data-key="${CSS.escape(cards[0]?.key ?? "")}"] [data-got]`)?.focus({preventScroll: true});
+    } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+    return;
+  }
+  if (button.hasAttribute("data-got")) {
+    // Keep keyboard focus in the list: move it to the next row's button, or the one before.
+    const rows = [...$("#list").querySelectorAll(".card")], at = rows.indexOf(row);
+    const nextKey = (rows[at + 1] ?? rows[at - 1])?.dataset.key;
+    saveCards(mergeCards(before.owned, [asCard(item)]));
+    setItems(items.filter((i) => i.key !== key));
+    say(`Added ${item.quantity} ${item.name} to My cards.`, before);
+    (nextKey ?$(`#list [data-key="${CSS.escape(nextKey)}"] [data-got]`) : $("#status button"))?.focus({preventScroll: true});
+    return;
+  }
+  const step = Number(button.dataset.step);
+  setItems(items.map((i) => i.key === key ? {...i, quantity: i.quantity + step} : i));
+  if (item.quantity + step <= 0) {
+    say(`Removed ${item.name} from the list.`, before);
+    $("#status button").focus({preventScroll: true});
+  } else $(`#list [data-key="${CSS.escape(key)}"] [data-step="${step}"]`)?.focus({preventScroll: true});
+});
+
+// Another tab changed the list, or the browser restored this page from history.
+addEventListener("storage", () => { items = loadToBuy(); render(); });
+addEventListener("pageshow", (e) => { if (e.persisted) { items = loadToBuy(); render(); } });
+
+items = loadToBuy();
+render();
+{% endblock %}

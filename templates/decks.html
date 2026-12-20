@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% set title = "Decks" %}
+{% set intro = "Your saved decks. Cards are shared between decks, and sit in the one you played last." %}
+
+{% block entry %}
+<label class="label" for="name">Deck name</label>
+<input type="text" id="name" autocomplete="off" placeholder="Diana">
+<label class="label" for="text">Deck</label>
+<textarea id="text" spellcheck="false" placeholder="Legend:
+1 Vex, Gloomist
+
+MainDeck:
+3 Defy
+3 Discipline"></textarea>
+<p class="muted small">Paste a deck list or a deck code. Saving under a name you already use replaces that deck.</p>
+<button class="btn primary">Save deck</button>
+<div class="status" id="status" aria-live="polite"></div>
+{% endblock %}
+
+{% block script %}
+const GROUPS = [["Legend", "Legends"], ["Unit", "Units"], ["Spell", "Spells"], ["Gear", "Gear"],
+                ["Battlefield", "Battlefields"], ["Rune", "Runes"], ["None", "Other"]];
+const VIEWS = [["all", "All", () => true], ["collect", "To collect", (c) => c.here < c.need - c.missing],
+               ["missing", "Missing", (c) => c.missing > 0]];
+const TO_BUY = "{{ url_for('to_buy_page') }}";
+let decks = [], locs = null, locError = "", view = "all", renaming = false, latest = 0, shownId = "";
+
+const sum = (rows, f) => rows.reduce((n, r) => n + f(r), 0);
+const selectedId = () => decodeURIComponent(location.hash.match(/^#deck=(.+)/)?.[1] ?? "");
+const selected = () => decks.find((d) => d.id === selectedId());
+const byPlayed = (a, b) => (b.lastPlayed ?? "").localeCompare(a.lastPlayed ?? "") || a.name.localeCompare(b.name);
+const groupOf = (c) => GROUPS.some(([type]) => type === c.type) ? c.type : "None";
+const deckLink = (id, html, cls = "") => `<a ${cls ? `class="${cls}" ` : ""}href="#deck=${esc(encodeURIComponent(id))}">${html}</a>`;
+
+/* A deck's cards with where their copies are, or null until the locations arrive. */
+function rowsOf(d) {
+  const at = locs?.decks?.[d.id];
+  return at ? d.cards.map((c) => ({...c, need: c.quantity, here: 0, loose: 0, take: [], missing: 0, ...at[c.key]})) : null;
+}
+function counts(rows) {
+  const need = sum(rows, (r) => r.need), missing = sum(rows, (r) => r.missing), here = sum(rows, (r) => r.here);
+  return {need, missing, got: need - missing, take: need - missing - here};
+}
+const missingOf = (d) => rowsOf(d)?.filter((r) => r.missing).map((r) => ({...r, quantity: r.missing}));
+const state = (missing, take) =>
+  missing ? `<strong>${missing} missing</strong>` : `<span class="muted">${take ? `Take ${take}` : "Ready"}</span>`;
+
+/* Where this deck's copies are now; the end column says what to do about it. */
+function whereText(c) {
+  if (c.here === c.need) return "In this deck";
+  const parts = [];
+  if (c.here) parts.push(`${c.here} in this deck`);
+  if (c.loose) parts.push(`${c.loose} loose`);
+  for (const t of c.take) parts.push(`${t.count} in ${deckLink(t.id, esc(t.name))}`);
+  return parts.length ? `<span class="where">${parts.join(" · ")}</span>` : "None owned";
+}
+
+async function refresh() {
+  const request = ++latest;
+  decks = loadDecks();
+  render();
+  if (!decks.length) return;
+  try {
+    const answer = await getLocations(loadCards(), decks);
+    if (request !== latest) return;
+    locs = answer; locError = "";
+  } catch (err) {
+    if (request !== latest) return;
+    locs = null; locError = `Couldn't work out where your cards are. ${err.message}`;
+  }
+  render();
+}
+function setDecks(list) { saveDecks(list); return refresh(); }
+
+function render() {
+  const el = document.activeElement, draft = $("#rename")?.value, d = selected();
+  const keep = !$("#result").contains(el) ? null : el.id ? `#${el.id}`
+    : ["data-do", "data-view", "href"].filter((a) => el.hasAttribute(a)).map((a) => `[${a}="${CSS.escape(el.getAttribute(a))}"]`)[0];
+  if (!d) renaming = false;
+  $("#result").innerHTML = d ? detail(d) : overview();
+  if (draft != null && $("#rename")) $("#rename").value = draft;
+  if (keep) $(`#result ${keep}`)?.focus({preventScroll: true});
+}
+
+function overview() {
+  if (!decks.length) return empty("No decks yet. Save a deck to see which cards it needs and where they are.");
+  let h = `<div class="head">${locError ? notice(esc(locError)) : ""}
+    <div><h2>${plural(decks.length, "deck")}</h2><p class="muted">Last played first</p></div></div><div class="list">`;
+  for (const d of [...decks].sort(byPlayed)) {
+    const rows = rowsOf(d), n = rows && counts(rows), art = d.cards.find((c) => c.type === "Legend") ?? d.cards[0];
+    h += cardRow({image: art?.image, text: deckLink(d.id, esc(d.name), "deck-link"),
+      under: `${ago(d.lastPlayed)} · ${plural(total(d.cards), "card")}`, end: n ? state(n.missing, n.take) : ""});
+  }
+  return h + `</div>`;
+}
+
+function detail(d) {
+  const rows = rowsOf(d), n = rows && counts(rows);
+  const title = renaming
+    ? `<form class="rename" id="rename-form"><input type="text" id="rename" value="${esc(d.name)}" aria-label="Deck name" required>
+        <button type="button" class="btn" data-do="cancel">Cancel</button><button class="btn primary">Save</button></form>`
+    : `<h2 id="title" tabindex="-1">${esc(d.name)}</h2>`;
+  let h = `<div class="head">${locError ? notice(esc(locError)) : ""}
+    <div class="head-row"><a class="back" href="#">← All decks</a>
+      ${renaming ? "" : `<div class="actions"><button type="button" class="btn compact" data-do="rename">Rename</button>
+        <button type="button" class="btn compact" data-do="delete">Delete</button></div>`}</div>
+    <div class="head-row">
+      <div>${title}<p class="muted">${ago(d.lastPlayed)}${n ? ` · You own ${n.got} of ${n.need}` : ""}</p></div>
+      <div class="actions"><button type="button" class="btn" data-do="copy">Copy list</button>
+        ${n?.missing ? `<button type="button" class="btn" data-do="buy">Add missing to To buy</button>` : ""}
+        <button type="button" class="btn primary" data-do="played">Mark as played</button></div>
+    </div>`;
+  if (n) h += `<div class="progress"><div style="width:${100 * n.got / n.need}%"></div></div>
+    <div class="tabs" role="group" aria-label="Cards to show">${VIEWS.map(([id, label, test]) =>
+      `<button type="button" class="btn" data-view="${id}" aria-pressed="${view === id}">${label} ${rows.filter(test).length}</button>`).join("")}</div>`;
+  h += `</div><div class="list">`;
+
+  const shown = rows ? rows.filter(VIEWS.find(([id]) => id === view)[2]) : d.cards;
+  for (const [type, label] of GROUPS) {
+    const group = shown.filter((c) => groupOf(c) === type);
+    if (group.length) h += groupRow(label, sum(group, (c) => c.quantity));
+    for (const c of group)
+      h += cardRow({image: c.image, key: c.key, text: esc(c.name),
+        under: rows ? whereText(c) : `Need ${c.quantity}`, end: rows ? state(c.missing, c.need - c.missing - c.here) : ""});
+  }
+  if (!shown.length) h += empty(view === "missing" ? "Nothing missing." : "Every card is already in this deck.");
+  return h + `</div>`;
+}
+
+function say(html, undo) {
+  $("#status").innerHTML = notice(`<span>${html}</span>${undo ? `<button type="button" class="btn compact">Undo</button>` : ""}`);
+  if (undo) $("#status button").onclick = () => { $("#status").innerHTML = ""; undo(); };
+}
+function addMissing(d, missing) {
+  const before = loadToBuy();
+  saveToBuy(addToBuy(before, missing, d.name));
+  say(`Added ${plural(total(missing), "card")} from ${esc(d.name)} to <a href="${TO_BUY}">To buy</a>.`, () => saveToBuy(before));
+}
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = $("#text").value;
+  if (!text.trim()) { $("#text").focus(); return; }
+  try {
+    const {cards, errors} = await post("/api/read-cards", {text});
+    const known = cards.filter((c) => c.type !== "Unknown").map(({suggestions, ...c}) => c);
+    const notes = errors.map((err) => notice(`<span>${esc(err.line.slice(0, 60))}<br>${esc(err.message)}</span>`));
+    for (const u of cards.filter((c) => c.type === "Unknown"))
+      notes.push(notice(`<span>“${esc(u.name)}” isn't a card I know, so it was left out.${
+        u.suggestions?.length ? ` Did you mean ${u.suggestions.map(esc).join(" or ")}?` : ""}</span>`));
+    if (!known.length) { $("#status").innerHTML = notes.join("") || notice("No cards found in this deck."); return; }
+
+    const name = $("#name").value.trim() || known.find((c) => c.type === "Legend")?.name.split(",")[0] || "Untitled deck";
+    const before = decks, old = decks.find((d) => d.name.toLowerCase() === name.toLowerCase());
+    const deck = old ? {...old, text, cards: known}
+                     : {id: newId(), name, text, cards: known, lastPlayed: null, added: new Date().toISOString()};
+    $("#name").value = $("#text").value = "";
+    view = "all";
+    location.hash = `deck=${encodeURIComponent(deck.id)}`;
+    await setDecks(old ? decks.map((d) => d.id === old.id ? deck : d) : [...decks, deck]);
+
+    const missing = missingOf(deck), n = missing ? total(missing) : 0;
+    const msg = `${old ? "Updated" : "Saved"} ${esc(deck.name)}.${n ? ` It's missing ${plural(n, "card")}.` : missing ? " You own every card." : ""}`;
+    $("#status").innerHTML = notice(`<span>${msg}</span><span class="actions">${
+      n ? `<button type="button" class="btn compact" data-do="buy">Add ${n} to To buy</button>` : ""}${
+      old ? `<button type="button" class="btn compact" data-do="undo">Undo</button>` : ""}</span>`) + notes.join("");
+    $("#status [data-do=buy]")?.addEventListener("click", () => addMissing(deck, missing));
+    $("#status [data-do=undo]")?.addEventListener("click", () => { $("#status").innerHTML = ""; setDecks(before); });
+  } catch (err) { $("#status").innerHTML = notice(esc(err.message)); }
+});
+
+$("#result").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-do], button[data-view]"), d = selected();
+  if (!button || !d) return;
+  if (button.dataset.view) { view = button.dataset.view; render(); return; }
+  const before = decks;
+  switch (button.dataset.do) {
+    case "played":
+      setDecks(decks.map((x) => x.id === d.id ? {...x, lastPlayed: new Date().toISOString()} : x));
+      say(`Marked ${esc(d.name)} as played. Cards it shares with other decks are in it now.`, () => setDecks(before));
+      break;
+    case "buy": addMissing(d, missingOf(d)); break;
+    case "copy": copyText(button, listText(d.cards)); break;
+    case "rename":
+      renaming = true; render();
+      $("#rename").select();
+      break;
+    case "cancel":
+      renaming = false; render();
+      $("#result [data-do=rename]").focus();
+      break;
+    case "delete":
+      location.hash = "";
+      setDecks(decks.filter((x) => x.id !== d.id));
+      say(`Deleted ${esc(d.name)}.`, () => { setDecks(before); location.hash = `deck=${encodeURIComponent(d.id)}`; });
+      break;
+  }
+});
+
+$("#result").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const d = selected(), name = $("#rename").value.trim(), before = decks, beforeBuy = loadToBuy();
+  renaming = false;
+  if (name && name !== d.name) {
+    setDecks(decks.map((x) => x.id === d.id ? {...x, name} : x));
+    saveToBuy(beforeBuy.map((i) => ({...i, decks: i.decks.map((n) => n === d.name ? name : n)})));
+    say(`Renamed ${esc(d.name)} to ${esc(name)}.`, () => { saveToBuy(beforeBuy); setDecks(before); });
+  } else render();
+  $("#result [data-do=rename]").focus();
+});
+$("#result").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && e.target.id === "rename") $("#result [data-do=cancel]").click();
+});
+
+addEventListener("hashchange", () => {
+  const from = shownId;
+  shownId = selectedId();
+  if (shownId !== from) { view = "all"; renaming = false; }
+  const moveFocus = $("#result").contains(document.activeElement) || document.activeElement === document.body;
+  render();
+  if (!moveFocus) return;
+  if (selected()) $("#title")?.focus();
+  else if (from) $(`#result a[href="#deck=${CSS.escape(encodeURIComponent(from))}"]`)?.focus();
+});
+// Another tab changed the decks or cards, or the browser restored this page from history.
+addEventListener("storage", refresh);
+addEventListener("pageshow", (e) => { if (e.persisted) refresh(); });
+
+shownId = selectedId();
+refresh();
+{% endblock %}
